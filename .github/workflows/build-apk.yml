@@ -1,5 +1,5 @@
 
-name: AkazaCord V1 - Container APK Build
+name: AkazaCord V1 - Extract and Build APK
 
 on:
   workflow_dispatch:
@@ -15,11 +15,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Source
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Build Android APK in Container
-        shell: bash
+      - name: Extract SRC and Build APK
         run: |
           docker run --rm \
             -v "$PWD:/workspace" \
@@ -33,35 +32,57 @@ jobs:
 
               echo "Checking Android SDK..."
 
-              if [ ! -d "$ANDROID_HOME" ]; then
-                ANDROID_HOME=/usr/local/lib/android/sdk
-                ANDROID_SDK_ROOT=$ANDROID_HOME
+              if [ ! -d "$ANDROID_HOME/platform-tools" ]; then
+                export ANDROID_HOME=/usr/local/lib/android/sdk
+                export ANDROID_SDK_ROOT=$ANDROID_HOME
               fi
 
-              echo "Accepting SDK licenses..."
+              echo "Installing Android SDK packages..."
+
               yes | sdkmanager --licenses || true
 
-              echo "Installing SDK packages..."
               sdkmanager \
                 "platform-tools" \
                 "platforms;android-35" \
                 "build-tools;35.0.0"
 
-              echo "Searching project..."
-              PROJECT=$(find /workspace -type f \
+              echo "Searching for SRC ZIP..."
+
+              ZIP=$(find /workspace -maxdepth 2 \
+                -type f -name "*.zip" | head -n 1)
+
+              if [ -z "$ZIP" ]; then
+                echo "ERROR: SRC ZIP not found"
+                exit 1
+              fi
+
+              echo "SRC ZIP found: $ZIP"
+
+              mkdir -p /workspace/extracted
+
+              echo "Extracting Android source..."
+
+              unzip -o "$ZIP" -d /workspace/extracted
+
+              echo "Searching for Gradle project..."
+
+              PROJECT=$(find /workspace/extracted -type f \
                 \( -name settings.gradle -o -name settings.gradle.kts \) \
-                -not -path "*/.gradle/*" | head -n 1)
+                | head -n 1)
 
               if [ -z "$PROJECT" ]; then
-                echo "ERROR: Gradle project not found"
-                find /workspace -maxdepth 4 -type f
+                echo "ERROR: Extracted ZIP has no settings.gradle"
+                find /workspace/extracted -maxdepth 5 -type f
                 exit 1
               fi
 
               DIR=$(dirname "$PROJECT")
+
+              echo "Project found: $DIR"
+
               cd "$DIR"
 
-              echo "Project directory: $DIR"
+              echo "Installing Gradle..."
 
               if [ -f gradlew ]; then
                 chmod +x gradlew
@@ -72,7 +93,7 @@ jobs:
                 ./gradle-8.9/bin/gradle assembleDebug --no-daemon
               fi
 
-              echo "APK build completed"
+              echo "APK build finished!"
             '
 
       - name: Upload APK
