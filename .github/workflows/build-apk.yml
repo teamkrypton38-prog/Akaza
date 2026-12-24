@@ -1,5 +1,5 @@
 
-name: Build AkazaCord V1 Native APK
+name: AkazaCord V1 - Android APK Build
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Source
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
       - name: Setup Java 17
@@ -21,39 +21,79 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install SDK
+      - name: Locate Android SDK
+        shell: bash
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          for SDK in /usr/local/lib/android/sdk /opt/android-sdk "$ANDROID_HOME"; do
+            if [ -d "$SDK/cmdline-tools" ]; then
+              echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+              break
+            fi
+          done
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Find Android Project
+      - name: Find SDK Manager
+        shell: bash
         run: |
-          PROJECT_FILE=$(find . -name settings.gradle -not -path "*/.gradle/*" -print -quit)
+          SDKMANAGER=$(find /usr/local/lib/android/sdk /opt/android-sdk \
+            -type f -name sdkmanager 2>/dev/null | head -n 1)
 
-          if [ -z "$PROJECT_FILE" ]; then
-            echo "ERROR: settings.gradle not found!"
-            echo "Upload and extract the Android SRC into your repository."
+          if [ -z "$SDKMANAGER" ]; then
+            echo "SDK Manager not found"
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
-          echo "Found Android project at: $PROJECT_DIR"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          echo "SDKMANAGER=$SDKMANAGER" >> "$GITHUB_ENV"
+
+      - name: Accept SDK Licenses
+        run: |
+          yes | "$SDKMANAGER" --licenses || true
+
+      - name: Install Android SDK
+        run: |
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Locate Project
+        shell: bash
+        run: |
+          PROJECT=$(find . -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path "*/.gradle/*" | head -n 1)
+
+          if [ -z "$PROJECT" ]; then
+            echo "No settings.gradle found"
+            find . -maxdepth 4 -type f
+            exit 1
+          fi
+
+          DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Found project: $DIR"
+
+      - name: Install Gradle 8.9
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.9-bin.zip
+          unzip -q gradle-8.9-bin.zip
+          echo "$PWD/gradle-8.9/bin" >> "$GITHUB_PATH"
 
       - name: Build APK
+        shell: bash
         run: |
           cd "$PROJECT_DIR"
-          gradle assembleDebug
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon
+          else
+            gradle assembleDebug --no-daemon
+          fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: AkazaCord-V1-Native-APK
-          path: "**/app/build/outputs/apk/debug/app-debug.apk"
+          name: AkazaCord-V1-APK
+          path: "**/build/outputs/apk/debug/*.apk"
+          if-no-files-found: error
