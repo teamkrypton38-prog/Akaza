@@ -1,5 +1,5 @@
 
-name: AkazaCord V1 APK
+name: AkazaCord V1 - Container APK Build
 
 on:
   workflow_dispatch:
@@ -7,57 +7,73 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout Source
         uses: actions/checkout@v4
 
-      - name: Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          api-level: 35
-          build-tools: 35.0.0
-          cmdline-tools-version: 11076708
-          accept-android-sdk-licenses: true
-
-      - name: Locate Gradle Project
+      - name: Build Android APK in Container
         shell: bash
         run: |
-          FILE=$(find . -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -not -path "*/.gradle/*" | head -n 1)
+          docker run --rm \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            ghcr.io/cirruslabs/android-sdk:35 \
+            bash -lc '
+              set -e
 
-          if [ -z "$FILE" ]; then
-            echo "No Gradle project found!"
-            find . -maxdepth 4 -type f
-            exit 1
-          fi
+              export ANDROID_HOME=/opt/android-sdk
+              export ANDROID_SDK_ROOT=/opt/android-sdk
 
-          DIR=$(dirname "$FILE")
-          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
-          echo "Project: $DIR"
+              echo "Checking Android SDK..."
 
-      - name: Build Debug APK
-        shell: bash
-        run: |
-          cd "$PROJECT_DIR"
+              if [ ! -d "$ANDROID_HOME" ]; then
+                ANDROID_HOME=/usr/local/lib/android/sdk
+                ANDROID_SDK_ROOT=$ANDROID_HOME
+              fi
 
-          if [ -f gradlew ]; then
-            chmod +x gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            echo "Gradle Wrapper missing!"
-            exit 1
-          fi
+              echo "Accepting SDK licenses..."
+              yes | sdkmanager --licenses || true
+
+              echo "Installing SDK packages..."
+              sdkmanager \
+                "platform-tools" \
+                "platforms;android-35" \
+                "build-tools;35.0.0"
+
+              echo "Searching project..."
+              PROJECT=$(find /workspace -type f \
+                \( -name settings.gradle -o -name settings.gradle.kts \) \
+                -not -path "*/.gradle/*" | head -n 1)
+
+              if [ -z "$PROJECT" ]; then
+                echo "ERROR: Gradle project not found"
+                find /workspace -maxdepth 4 -type f
+                exit 1
+              fi
+
+              DIR=$(dirname "$PROJECT")
+              cd "$DIR"
+
+              echo "Project directory: $DIR"
+
+              if [ -f gradlew ]; then
+                chmod +x gradlew
+                ./gradlew assembleDebug --no-daemon
+              else
+                wget -q https://services.gradle.org/distributions/gradle-8.9-bin.zip
+                unzip -q gradle-8.9-bin.zip
+                ./gradle-8.9/bin/gradle assembleDebug --no-daemon
+              fi
+
+              echo "APK build completed"
+            '
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
